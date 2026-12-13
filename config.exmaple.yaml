@@ -3,6 +3,7 @@ addr: 0.0.0.0:8080
 ipip:
   dataset: "file"
   path: "/data/ipip.db"
+#  path: "data/ip_dualstack.ipdb"
 
 ip2location:
   dataset: "file"

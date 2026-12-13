@@ -1,4 +1,4 @@
-FROM airdb/builder:alpine-go1.20 as builder
+FROM golang:1.27-alpine AS builder
 
 WORKDIR /build
 
@@ -8,7 +8,7 @@ RUN cd /build/ && \
 	CGO_ENABLED=0 GOOS=linux go build -ldflags '-w -s' -o ipdb
 
 
-FROM airdb/base:latest
+FROM airdb/rustbox:latest
 
 WORKDIR /app/ipdb
 
