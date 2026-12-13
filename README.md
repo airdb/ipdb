@@ -60,6 +60,29 @@ Thank you for following us!!
 https://github.com/airdb
 ```
 
+### CLI Query
+
+You can query IPv4/IPv6 information directly from a local `.ipdb` file using `cmd/ipdb-query`. The CLI reads the `.ipdb` file on demand via `ReadAt` without loading the entire database into memory.
+
+```bash
+# Show help
+go run ./cmd/ipdb-query
+
+# Query a single IP (auto-detects config.yaml or data/ip_dualstack.ipdb)
+go run ./cmd/ipdb-query 8.8.8.8
+go run ./cmd/ipdb-query 2001:4860:4860::8888
+
+# Query multiple IPs or output JSON
+go run ./cmd/ipdb-query -json 8.8.8.8 114.114.114.114
+
+# Specify database file / show empty fields / inspect metadata
+go run ./cmd/ipdb-query -db data/ipv4_server.ipdb -all 1.1.1.1
+go run ./cmd/ipdb-query -info
+
+# Batch query from stdin (outputs NDJSON with -json)
+printf "114.114.114.114\n223.5.5.5\n" | go run ./cmd/ipdb-query -json
+```
+
 ## Reference
 
 ### IPDB Database API Document

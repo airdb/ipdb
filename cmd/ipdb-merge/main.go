@@ -117,7 +117,7 @@ func main() {
 	verify := flag.Bool("verify", true, "verify merged database with random sample queries")
 
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: merge-ipdb [options]")
+		fmt.Fprintln(os.Stderr, "Usage: ipdb-merge [options]")
 		fmt.Fprintln(os.Stderr)
 		fmt.Fprintln(os.Stderr, "Merge IPv4 and IPv6 .ipdb files into a single dual-stack .ipdb file (ip_version=3).")
 		fmt.Fprintln(os.Stderr)
@@ -125,8 +125,8 @@ func main() {
 		flag.PrintDefaults()
 		fmt.Fprintln(os.Stderr)
 		fmt.Fprintln(os.Stderr, "Examples:")
-		fmt.Fprintln(os.Stderr, "  go run ./cmd/merge-ipdb -v4 data/ipv4_server.ipdb -v6 data/ipv6_server.ipdb -out data/ip_dualstack.ipdb")
-		fmt.Fprintln(os.Stderr, "  go run ./cmd/merge-ipdb -out data/ip_dualstack.ipdb")
+		fmt.Fprintln(os.Stderr, "  go run ./cmd/ipdb-merge -v4 data/ipv4_server.ipdb -v6 data/ipv6_server.ipdb -out data/ip_dualstack.ipdb")
+		fmt.Fprintln(os.Stderr, "  go run ./cmd/ipdb-merge -out data/ip_dualstack.ipdb")
 	}
 
 	flag.Parse()

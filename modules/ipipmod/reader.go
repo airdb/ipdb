@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"io/ioutil"
+	"io"
 	"net"
 	"os"
 	"reflect"
@@ -42,12 +42,14 @@ type MetaData struct {
 }
 
 type reader struct {
-	fileSize  int
-	nodeCount int
-	v4offset  int
+	fileSize   int
+	nodeCount  int
+	v4offset   int
+	dataOffset int64
 
 	meta MetaData
 	data []byte
+	file *os.File
 
 	refType map[string]string
 }
@@ -63,12 +65,99 @@ func newReader(name string, obj interface{}) (*reader, error) {
 	if fileSize < 4 {
 		return nil, ErrFileSize
 	}
-	body, err := ioutil.ReadFile(name)
+	body, err := os.ReadFile(name)
 	if err != nil {
 		return nil, ErrReadFull
 	}
 
 	return initBytes(body, fileSize, obj)
+}
+
+func newFileReader(name string, obj interface{}) (*reader, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+
+	fileInfo, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	fileSize := int(fileInfo.Size())
+	if fileSize < 4 {
+		f.Close()
+		return nil, ErrFileSize
+	}
+
+	var lenBuf [4]byte
+	if _, err := io.ReadFull(f, lenBuf[:]); err != nil {
+		f.Close()
+		return nil, ErrReadFull
+	}
+	metaLength := int(binary.BigEndian.Uint32(lenBuf[:]))
+	if fileSize < (4 + metaLength) {
+		f.Close()
+		return nil, ErrFileSize
+	}
+
+	metaBuf := make([]byte, metaLength)
+	if _, err := io.ReadFull(f, metaBuf); err != nil {
+		f.Close()
+		return nil, ErrReadFull
+	}
+
+	var meta MetaData
+	if err := json.Unmarshal(metaBuf, &meta); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if len(meta.Languages) == 0 || len(meta.Fields) == 0 {
+		f.Close()
+		return nil, ErrMetaData
+	}
+	if fileSize != (4 + metaLength + meta.TotalSize) {
+		f.Close()
+		return nil, ErrFileSize
+	}
+
+	db := &reader{
+		fileSize:   fileSize,
+		nodeCount:  meta.NodeCount,
+		dataOffset: int64(4 + metaLength),
+		meta:       meta,
+		file:       f,
+		refType:    buildRefType(obj),
+	}
+
+	if err := db.initV4Offset(); err != nil {
+		f.Close()
+		return nil, err
+	}
+
+	return db, nil
+}
+
+func (db *reader) Close() error {
+	if db.file != nil {
+		err := db.file.Close()
+		db.file = nil
+		return err
+	}
+	return nil
+}
+
+func buildRefType(obj interface{}) map[string]string {
+	if obj == nil {
+		return nil
+	}
+	t := reflect.TypeOf(obj).Elem()
+	dm := make(map[string]string, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		k := t.Field(i).Tag.Get("json")
+		dm[k] = t.Field(i).Name
+	}
+	return dm
 }
 
 func newReaderFromBytes(body []byte, obj interface{}) (*reader, error) {
@@ -94,39 +183,41 @@ func initBytes(body []byte, fileSize int, obj interface{}) (*reader, error) {
 		return nil, ErrFileSize
 	}
 
-	var dm map[string]string
-	if obj != nil {
-		t := reflect.TypeOf(obj).Elem()
-		dm = make(map[string]string, t.NumField())
-		for i := 0; i < t.NumField(); i++ {
-			k := t.Field(i).Tag.Get("json")
-			dm[k] = t.Field(i).Name
-		}
-	}
-
 	db := &reader{
 		fileSize:  fileSize,
 		nodeCount: meta.NodeCount,
 
 		meta:    meta,
-		refType: dm,
+		refType: buildRefType(obj),
 
 		data: body[4+metaLength:],
 	}
 
-	if db.v4offset == 0 {
-		node := 0
-		for i := 0; i < 96 && node < db.nodeCount; i++ {
-			if i >= 80 {
-				node = db.readNode(node, 1)
-			} else {
-				node = db.readNode(node, 0)
-			}
-		}
-		db.v4offset = node
+	if err := db.initV4Offset(); err != nil {
+		return nil, err
 	}
 
 	return db, nil
+}
+
+func (db *reader) initV4Offset() error {
+	if db.v4offset != 0 {
+		return nil
+	}
+	node := 0
+	for i := 0; i < 96 && node < db.nodeCount; i++ {
+		var err error
+		if i >= 80 {
+			node, err = db.readNode(node, 1)
+		} else {
+			node, err = db.readNode(node, 0)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	db.v4offset = node
+	return nil
 }
 
 func (db *reader) Find(addr, language string) ([]string, error) {
@@ -213,11 +304,15 @@ func (db *reader) search(ip net.IP, bitCount int) (int, error) {
 	}
 
 	for i := 0; i < bitCount; i++ {
-		if node > db.nodeCount {
+		if node >= db.nodeCount {
 			break
 		}
 
-		node = db.readNode(node, ((0xFF&int(ip[i>>3]))>>uint(7-(i%8)))&1)
+		var err error
+		node, err = db.readNode(node, ((0xFF&int(ip[i>>3]))>>uint(7-(i%8)))&1)
+		if err != nil {
+			return -1, err
+		}
 	}
 
 	if node > db.nodeCount {
@@ -227,15 +322,41 @@ func (db *reader) search(ip net.IP, bitCount int) (int, error) {
 	return -1, ErrDataNotExists
 }
 
-func (db *reader) readNode(node, index int) int {
+func (db *reader) readNode(node, index int) (int, error) {
 	off := node*8 + index*4
-	return int(binary.BigEndian.Uint32(db.data[off : off+4]))
+	if off < 0 || off+4 > db.meta.TotalSize {
+		return 0, ErrDatabaseError
+	}
+	if db.file != nil {
+		var buf [4]byte
+		if _, err := db.file.ReadAt(buf[:], db.dataOffset+int64(off)); err != nil {
+			return 0, err
+		}
+		return int(binary.BigEndian.Uint32(buf[:])), nil
+	}
+	return int(binary.BigEndian.Uint32(db.data[off : off+4])), nil
 }
 
 func (db *reader) resolve(node int) ([]byte, error) {
 	resolved := node - db.nodeCount + db.nodeCount*8
-	if resolved >= db.fileSize {
+	if resolved < 0 || resolved+2 > db.meta.TotalSize {
 		return nil, ErrDatabaseError
+	}
+
+	if db.file != nil {
+		var lenBuf [2]byte
+		if _, err := db.file.ReadAt(lenBuf[:], db.dataOffset+int64(resolved)); err != nil {
+			return nil, err
+		}
+		size := int(binary.BigEndian.Uint16(lenBuf[:]))
+		if (resolved + 2 + size) > db.meta.TotalSize {
+			return nil, ErrDatabaseError
+		}
+		buf := make([]byte, size)
+		if _, err := db.file.ReadAt(buf, db.dataOffset+int64(resolved+2)); err != nil {
+			return nil, err
+		}
+		return buf, nil
 	}
 
 	size := int(binary.BigEndian.Uint16(db.data[resolved : resolved+2]))

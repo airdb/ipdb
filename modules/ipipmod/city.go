@@ -75,6 +75,27 @@ func NewCity(name string) (*City, error) {
 	}, nil
 }
 
+// NewCityFile opens the database without loading the entire file into memory.
+// Call Close when done to release the underlying file descriptor.
+func NewCityFile(name string) (*City, error) {
+	r, e := newFileReader(name, &CityInfo{})
+	if e != nil {
+		return nil, e
+	}
+
+	return &City{
+		reader: r,
+	}, nil
+}
+
+// Close releases any underlying file handle held by the City reader.
+func (db *City) Close() error {
+	if db == nil || db.reader == nil {
+		return nil
+	}
+	return db.reader.Close()
+}
+
 func NewCityFromBytes(bs []byte) (*City, error) {
 	r, e := newReaderFromBytes(bs, &CityInfo{})
 	if e != nil {
@@ -192,4 +213,9 @@ func (db *City) Fields() []string {
 // BuildTime return database build Time
 func (db *City) BuildTime() time.Time {
 	return db.reader.Build()
+}
+
+// NodeCount returns the total number of radix tree nodes in the database.
+func (db *City) NodeCount() int {
+	return db.reader.nodeCount
 }

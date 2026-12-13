@@ -119,17 +119,17 @@
 
 ## 七、本仓库 `.ipdb` 双栈合并工具用法
 
-本仓库已内置合并工具 `cmd/merge-ipdb/main.go`，可将独立的 IPv4 / IPv6 `.ipdb` 通过树级嫁接合并为单个 `ip_version: 3` 双栈库（自动补齐字段并抽样校验 10,000+ 条 IP）：
+本仓库已内置合并工具 `cmd/ipdb-merge/main.go`，可将独立的 IPv4 / IPv6 `.ipdb` 通过树级嫁接合并为单个 `ip_version: 3` 双栈库（自动补齐字段并抽样校验 10,000+ 条 IP）：
 
 ```bash
 # 不带参数运行默认输出帮助信息
-go run ./cmd/merge-ipdb
+go run ./cmd/ipdb-merge
 
 # 执行合并（默认读取 data/ipv4_server.ipdb 和 data/ipv6_server.ipdb）
-go run ./cmd/merge-ipdb -out data/ip_dualstack.ipdb
+go run ./cmd/ipdb-merge -out data/ip_dualstack.ipdb
 
 # 自定义输入输出路径
-go run ./cmd/merge-ipdb \
+go run ./cmd/ipdb-merge \
   -v4 data/ipv4_server.ipdb \
   -v6 data/ipv6_server.ipdb \
   -out data/ip_dualstack.ipdb \
