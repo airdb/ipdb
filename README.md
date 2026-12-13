@@ -68,7 +68,7 @@ You can query IPv4/IPv6 information directly from a local `.ipdb` file using `cm
 # Show help
 go run ./cmd/ipdb-query
 
-# Query a single IP (auto-detects config.yaml or data/ip_dualstack.ipdb)
+# Query a single IP (auto-detects config.yaml, /opt/data/ip_dualstack.ipdb, or data/ip_dualstack.ipdb)
 go run ./cmd/ipdb-query 8.8.8.8
 go run ./cmd/ipdb-query 2001:4860:4860::8888
 

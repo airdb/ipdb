@@ -75,7 +75,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("ipdb-query", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	dbPath := fs.String("db", "", "path to .ipdb file (default: auto-detect from config.yaml or data/ip_dualstack.ipdb)")
+	dbPath := fs.String("db", "", "path to .ipdb file (default: auto-detect from config.yaml, /opt/data/ip_dualstack.ipdb, or data/ip_dualstack.ipdb)")
 	lang := fs.String("lang", "CN", "language code (default: CN)")
 	jsonOut := fs.Bool("json", false, "output result in JSON format")
 	showAll := fs.Bool("all", false, "include empty fields in output")
@@ -203,7 +203,19 @@ func isPipedInput(r io.Reader) bool {
 	return (stat.Mode() & os.ModeCharDevice) == 0
 }
 
+var defaultDBCandidates = []string{
+	"/opt/data/ip_dualstack.ipdb",
+	"data/ip_dualstack.ipdb",
+	"/app/ipdb/data/ip_dualstack.ipdb",
+	"data/ipv4_server.ipdb",
+	"data/ipv6_server.ipdb",
+}
+
 func resolveDBPath(explicit string) (string, error) {
+	return resolveDBPathWithCandidates(explicit, defaultDBCandidates)
+}
+
+func resolveDBPathWithCandidates(explicit string, candidates []string) (string, error) {
 	if explicit != "" {
 		return explicit, nil
 	}
@@ -212,19 +224,13 @@ func resolveDBPath(explicit string) (string, error) {
 		return cfgPath, nil
 	}
 
-	candidates := []string{
-		"data/ip_dualstack.ipdb",
-		"/app/ipdb/data/ip_dualstack.ipdb",
-		"data/ipv4_server.ipdb",
-		"data/ipv6_server.ipdb",
-	}
 	for _, p := range candidates {
 		if fileExists(p) {
 			return p, nil
 		}
 	}
 
-	return "", errors.New("no .ipdb database found (checked config.yaml and data/ip_dualstack.ipdb); specify one with -db <path>")
+	return "", errors.New("no .ipdb database found (checked config.yaml, /opt/data/ip_dualstack.ipdb, and data/ip_dualstack.ipdb); specify one with -db <path>")
 }
 
 func readIPIPPathFromConfig() string {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -149,4 +150,60 @@ func TestRunQuerySingleAndMulti(t *testing.T) {
 			t.Fatalf("unexpected metadata: %+v", meta)
 		}
 	})
+}
+
+func TestResolveDBPathDefaultOrder(t *testing.T) {
+	if len(defaultDBCandidates) < 2 {
+		t.Fatalf("expected at least 2 default candidates, got %v", defaultDBCandidates)
+	}
+	if defaultDBCandidates[0] != "/opt/data/ip_dualstack.ipdb" {
+		t.Fatalf("expected primary default path /opt/data/ip_dualstack.ipdb, got %q", defaultDBCandidates[0])
+	}
+	if defaultDBCandidates[1] != "data/ip_dualstack.ipdb" {
+		t.Fatalf("expected fallback default path data/ip_dualstack.ipdb, got %q", defaultDBCandidates[1])
+	}
+
+	tmpDir := t.TempDir()
+	primary := filepath.Join(tmpDir, "opt_dualstack.ipdb")
+	fallback := filepath.Join(tmpDir, "data_dualstack.ipdb")
+
+	if err := os.WriteFile(fallback, []byte("fallback"), 0o644); err != nil {
+		t.Fatalf("write fallback failed: %v", err)
+	}
+
+	// Only fallback exists -> returns fallback
+	got, err := resolveDBPathWithCandidates("", []string{primary, fallback})
+	if err != nil {
+		t.Fatalf("expected fallback path, got err: %v", err)
+	}
+	if got != fallback {
+		t.Fatalf("expected %q, got %q", fallback, got)
+	}
+
+	// Both exist -> returns primary
+	if err := os.WriteFile(primary, []byte("primary"), 0o644); err != nil {
+		t.Fatalf("write primary failed: %v", err)
+	}
+	got, err = resolveDBPathWithCandidates("", []string{primary, fallback})
+	if err != nil {
+		t.Fatalf("expected primary path, got err: %v", err)
+	}
+	if got != primary {
+		t.Fatalf("expected %q, got %q", primary, got)
+	}
+
+	// Explicit -db overrides all
+	got, err = resolveDBPathWithCandidates("/custom/path.ipdb", []string{primary, fallback})
+	if err != nil {
+		t.Fatalf("expected explicit path, got err: %v", err)
+	}
+	if got != "/custom/path.ipdb" {
+		t.Fatalf("expected explicit path, got %q", got)
+	}
+
+	// None exist -> returns error
+	_, err = resolveDBPathWithCandidates("", []string{filepath.Join(tmpDir, "missing1.ipdb"), filepath.Join(tmpDir, "missing2.ipdb")})
+	if err == nil {
+		t.Fatalf("expected error when no candidate exists")
+	}
 }
