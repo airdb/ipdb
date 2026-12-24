@@ -135,3 +135,29 @@ go run ./cmd/ipdb-merge \
   -out data/ip_dualstack.ipdb \
   -verify=true
 ```
+
+---
+
+## 八、本仓库多格式离线查询工具用法（`cmd/ipdb-query`）
+
+本仓库内置的 `cmd/ipdb-query`（底层实现见 `modules/ipquery/`）支持按需文件读取（`ReadAt`，不整库加载进内存），已统一支持以下离线格式（默认按文件头签名与扩展名自动识别，也可通过 `-format` 显式指定）：
+
+- **`.ipdb`**：IPIP.net（IPv4 / IPv6 / 双栈）
+- **`.mmdb`**：MaxMind DB v2.0（24/28/32-bit 树，IPv4 / IPv6 / 双栈，`-json` 输出原生嵌套结构，`-lang CN` 自动映射 `zh-CN`）
+- **`.xdb`**：ip2region v2（IPv4）与 v3（IPv4 / IPv6）
+- **`.dat` / `.datx`**：纯真 `qqwry.dat`（自动 GBK/GB18030 转 UTF-8）与 IPIP 旧版 `17monipdb.dat` / `.datx`
+
+```bash
+# 查看元数据
+go run ./cmd/ipdb-query -db data/GeoLite2-City.mmdb -info
+
+# 查询 MMDB / XDB / QQWry .dat / IPIP .dat(.datx)
+go run ./cmd/ipdb-query -db data/GeoLite2-City.mmdb -json 8.8.8.8
+go run ./cmd/ipdb-query -db data/ip2region_v4.xdb 114.114.114.114
+go run ./cmd/ipdb-query -db data/ip2region_v6.xdb 2001:4860:4860::8888
+go run ./cmd/ipdb-query -db data/qqwry.dat 8.8.8.8
+go run ./cmd/ipdb-query -db data/17monipdb.dat 1.1.1.1
+
+# 显式指定格式
+go run ./cmd/ipdb-query -db custom.bin -format mmdb 8.8.8.8
+```

@@ -62,7 +62,28 @@ https://github.com/airdb
 
 ### CLI Query
 
-You can query IPv4/IPv6 information directly from a local `.ipdb` file using `cmd/ipdb-query`. The CLI reads the `.ipdb` file on demand via `ReadAt` without loading the entire database into memory.
+You can query IPv4/IPv6 information directly from local offline IP database files using `cmd/ipdb-query`. All formats are read on demand via `ReadAt` without loading the entire database into memory.
+
+#### Supported Formats
+
+| Format | Extensions | IP Version | Notes |
+| :--- | :--- | :--- | :--- |
+| **IPIP.net** | `.ipdb` | IPv4 / IPv6 / Dual-stack | Full metadata, multi-language support |
+| **MaxMind DB** | `.mmdb` | IPv4 / IPv6 / Dual-stack | v2.0 (24/28/32-bit trees), nested JSON with `-json`, `-lang CN` maps to `zh-CN` |
+| **ip2region** | `.xdb` | v2: IPv4; v3: IPv4 / IPv6 | On-demand 512 KiB VectorIndex lookup + binary search, parses `\|`-delimited fields + `raw` |
+| **QQWry (纯真)** | `.dat` | IPv4 | Auto-detected, GBK/GB18030 to UTF-8 decoding, version info via `-info` |
+| **IPIP Legacy** | `.dat`, `.datx` | IPv4 | Auto-detected (`17monipdb.dat` / `.datx`), UTF-8 tab-delimited fields |
+
+#### Options
+
+- `-db <path>`: Path to database file (default: auto-detect from `config.yaml`, `/opt/data/ip_dualstack.ipdb`, or `data/ip_dualstack.ipdb`).
+- `-format <fmt>`: Override format auto-detection (`auto`, `ipdb`, `mmdb`, `xdb`, `dat`, `qqwry`, `ipip-dat`, `ipip-datx`).
+- `-lang <code>`: Language code (default: `CN`; maps to `zh-CN` for MMDB).
+- `-json`: Output JSON (object for single IP, array for multiple IPs, NDJSON for stdin; preserves nested structure for MMDB).
+- `-all`: Include empty/placeholder fields (and all language names for MMDB).
+- `-info`: Print database metadata and exit.
+
+#### Examples
 
 ```bash
 # Show help
@@ -72,11 +93,20 @@ go run ./cmd/ipdb-query
 go run ./cmd/ipdb-query 8.8.8.8
 go run ./cmd/ipdb-query 2001:4860:4860::8888
 
+# Query MMDB / XDB / QQWry .dat / IPIP .dat(.datx) files
+go run ./cmd/ipdb-query -db data/GeoLite2-City.mmdb 8.8.8.8
+go run ./cmd/ipdb-query -db data/GeoLite2-City.mmdb -json 2001:4860:4860::8888
+go run ./cmd/ipdb-query -db data/ip2region_v4.xdb 114.114.114.114
+go run ./cmd/ipdb-query -db data/ip2region_v6.xdb 2001:4860:4860::8888
+go run ./cmd/ipdb-query -db data/qqwry.dat 8.8.8.8
+go run ./cmd/ipdb-query -db data/17monipdb.dat 1.1.1.1
+
 # Query multiple IPs or output JSON
 go run ./cmd/ipdb-query -json 8.8.8.8 114.114.114.114
 
-# Specify database file / show empty fields / inspect metadata
+# Specify database file / explicit format / show empty fields / inspect metadata
 go run ./cmd/ipdb-query -db data/ipv4_server.ipdb -all 1.1.1.1
+go run ./cmd/ipdb-query -db custom.bin -format mmdb -info
 go run ./cmd/ipdb-query -info
 
 # Batch query from stdin (outputs NDJSON with -json)

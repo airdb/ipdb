@@ -15,20 +15,16 @@ import (
 	"time"
 
 	"ipdb/modules/config"
-	"ipdb/modules/ipipmod"
+	"ipdb/modules/ipquery"
 
 	"github.com/spf13/viper"
 )
 
-type fieldValue struct {
-	Name  string
-	Value string
-}
-
 type queryResult struct {
-	IP     string
-	Fields []fieldValue
-	Err    string
+	IP         string
+	Fields     []ipquery.Field
+	Structured map[string]any
+	Err        string
 }
 
 func (r queryResult) MarshalJSON() ([]byte, error) {
@@ -37,6 +33,20 @@ func (r queryResult) MarshalJSON() ([]byte, error) {
 	writeJSONField(&buf, "ip", r.IP, true)
 	if r.Err != "" {
 		writeJSONField(&buf, "error", r.Err, false)
+	} else if r.Structured != nil {
+		keys := make([]string, 0, len(r.Structured))
+		for k := range r.Structured {
+			if k == "ip" {
+				continue
+			}
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if err := writeJSONAnyField(&buf, k, r.Structured[k]); err != nil {
+				return nil, err
+			}
+		}
 	} else {
 		for _, f := range r.Fields {
 			writeJSONField(&buf, f.Name, f.Value, false)
@@ -57,14 +67,36 @@ func writeJSONField(buf *bytes.Buffer, key, val string, first bool) {
 	buf.Write(vb)
 }
 
+func writeJSONAnyField(buf *bytes.Buffer, key string, val any) error {
+	kb, err := json.Marshal(key)
+	if err != nil {
+		return err
+	}
+	vb, err := json.Marshal(val)
+	if err != nil {
+		return err
+	}
+	buf.WriteByte(',')
+	buf.Write(kb)
+	buf.WriteByte(':')
+	buf.Write(vb)
+	return nil
+}
+
 type dbMetaOutput struct {
-	Path      string   `json:"path"`
-	BuildTime string   `json:"build_time"`
-	IPv4      bool     `json:"ipv4"`
-	IPv6      bool     `json:"ipv6"`
-	NodeCount int      `json:"node_count"`
-	Languages []string `json:"languages"`
-	Fields    []string `json:"fields"`
+	Path        string            `json:"path"`
+	Format      string            `json:"format,omitempty"`
+	Database    string            `json:"database,omitempty"`
+	Version     string            `json:"version,omitempty"`
+	BuildTime   string            `json:"build_time,omitempty"`
+	IPv4        bool              `json:"ipv4"`
+	IPv6        bool              `json:"ipv6"`
+	NodeCount   int               `json:"node_count,omitempty"`
+	RecordCount int               `json:"record_count,omitempty"`
+	RecordSize  int               `json:"record_size,omitempty"`
+	Languages   []string          `json:"languages,omitempty"`
+	Fields      []string          `json:"fields,omitempty"`
+	Description map[string]string `json:"description,omitempty"`
 }
 
 func main() {
@@ -75,16 +107,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("ipdb-query", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	dbPath := fs.String("db", "", "path to .ipdb file (default: auto-detect from config.yaml, /opt/data/ip_dualstack.ipdb, or data/ip_dualstack.ipdb)")
-	lang := fs.String("lang", "CN", "language code (default: CN)")
+	dbPath := fs.String("db", "", "path to database file (.ipdb, .mmdb, .xdb, .dat, .datx; default: auto-detect)")
+	formatFlag := fs.String("format", "auto", "database format: auto, ipdb, mmdb, xdb, dat, qqwry, ipip-dat, ipip-datx")
+	lang := fs.String("lang", "CN", "language code (default: CN; maps to zh-CN for MMDB)")
 	jsonOut := fs.Bool("json", false, "output result in JSON format")
-	showAll := fs.Bool("all", false, "include empty fields in output")
+	showAll := fs.Bool("all", false, "include empty fields (and all languages for MMDB) in output")
 	showInfo := fs.Bool("info", false, "show database metadata and exit")
 
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: ipdb-query [options] [ip...]")
 		fmt.Fprintln(stderr)
-		fmt.Fprintln(stderr, "Query IPv4/IPv6 information from a local .ipdb database file.")
+		fmt.Fprintln(stderr, "Query IPv4/IPv6 information from a local IP database file.")
+		fmt.Fprintln(stderr, "Supported formats: .ipdb (IPIP), .mmdb (MaxMind), .xdb (ip2region v2/v3), .dat (QQWry / 17monipdb), .datx (IPIP legacy).")
 		fmt.Fprintln(stderr, "Supports multiple IP arguments or reading one IP per line from stdin.")
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "Options:")
@@ -94,7 +128,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "  go run ./cmd/ipdb-query 8.8.8.8")
 		fmt.Fprintln(stderr, "  go run ./cmd/ipdb-query 8.8.8.8 2001:4860:4860::8888")
 		fmt.Fprintln(stderr, "  go run ./cmd/ipdb-query -json 114.114.114.114")
-		fmt.Fprintln(stderr, "  go run ./cmd/ipdb-query -db data/ipv4_server.ipdb 1.1.1.1")
+		fmt.Fprintln(stderr, "  go run ./cmd/ipdb-query -db data/GeoLite2-City.mmdb -json 8.8.8.8")
+		fmt.Fprintln(stderr, "  go run ./cmd/ipdb-query -db data/ip2region_v4.xdb 114.114.114.114")
+		fmt.Fprintln(stderr, "  go run ./cmd/ipdb-query -db data/qqwry.dat 8.8.8.8")
+		fmt.Fprintln(stderr, "  go run ./cmd/ipdb-query -db data/17monipdb.dat 1.1.1.1")
 		fmt.Fprintln(stderr, "  go run ./cmd/ipdb-query -info")
 		fmt.Fprintln(stderr, "  printf '1.1.1.1\\n8.8.8.8\\n' | go run ./cmd/ipdb-query -json")
 	}
@@ -127,13 +164,19 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
+	parsedFormat, err := ipquery.ParseFormat(*formatFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 2
+	}
+
 	resolvedPath, err := resolveDBPath(*dbPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
 
-	db, err := ipipmod.NewCityFile(resolvedPath)
+	db, err := ipquery.Open(resolvedPath, parsedFormat)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: failed to open %s: %v\n", resolvedPath, err)
 		return 1
@@ -141,24 +184,30 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer db.Close()
 
 	if *showInfo {
-		if err := printDBInfo(stdout, resolvedPath, db, *jsonOut); err != nil {
+		if err := printDBInfo(stdout, db, *jsonOut); err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
 		return 0
 	}
 
-	resolvedLang, err := resolveLang(db, *lang, langExplicit)
+	resolvedLang, err := db.ResolveLang(*lang, langExplicit)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
 
-	if useStdin {
-		return queryFromStdin(db, resolvedLang, *jsonOut, *showAll, stdin, stdout, stderr)
+	opts := ipquery.QueryOptions{
+		Lang:         resolvedLang,
+		LangExplicit: langExplicit,
+		ShowAll:      *showAll,
 	}
 
-	return queryList(db, ips, resolvedLang, *jsonOut, *showAll, stdout, stderr)
+	if useStdin {
+		return queryFromStdin(db, opts, *jsonOut, stdin, stdout, stderr)
+	}
+
+	return queryList(db, ips, opts, *jsonOut, stdout, stderr)
 }
 
 // parseArgs allows flags to appear before or after positional IP arguments.
@@ -230,7 +279,7 @@ func resolveDBPathWithCandidates(explicit string, candidates []string) (string, 
 		}
 	}
 
-	return "", errors.New("no .ipdb database found (checked config.yaml, /opt/data/ip_dualstack.ipdb, and data/ip_dualstack.ipdb); specify one with -db <path>")
+	return "", errors.New("no database found (checked config.yaml, /opt/data/ip_dualstack.ipdb, and data/ip_dualstack.ipdb); specify one with -db <path>")
 }
 
 func readIPIPPathFromConfig() string {
@@ -253,51 +302,30 @@ func fileExists(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
-func resolveLang(db *ipipmod.City, requested string, explicit bool) (string, error) {
-	langs := db.Languages()
-	sort.Strings(langs)
-	for _, l := range langs {
-		if l == requested {
-			return requested, nil
-		}
-	}
-	if !explicit && len(langs) > 0 {
-		return langs[0], nil
-	}
-	return "", fmt.Errorf("language %q not supported (available: %s)", requested, strings.Join(langs, ", "))
-}
-
-func lookupIP(db *ipipmod.City, ipStr, lang string, showAll bool) queryResult {
+func lookupIP(db ipquery.Reader, ipStr string, opts ipquery.QueryOptions) queryResult {
 	ipStr = strings.TrimSpace(ipStr)
-	if net.ParseIP(ipStr) == nil {
+	ip := net.ParseIP(ipStr)
+	if ip == nil {
 		return queryResult{IP: ipStr, Err: "invalid IP address"}
 	}
 
-	vals, err := db.Find(ipStr, lang)
+	rec, err := db.Lookup(ip, opts)
 	if err != nil {
 		return queryResult{IP: ipStr, Err: err.Error()}
 	}
 
-	fieldNames := db.Fields()
-	fields := make([]fieldValue, 0, len(fieldNames))
-	for i, name := range fieldNames {
-		val := ""
-		if i < len(vals) {
-			val = vals[i]
-		}
-		if !showAll && val == "" {
-			continue
-		}
-		fields = append(fields, fieldValue{Name: name, Value: val})
+	return queryResult{
+		IP:         ipStr,
+		Fields:     rec.Fields,
+		Structured: rec.Structured,
 	}
-	return queryResult{IP: ipStr, Fields: fields}
 }
 
-func queryList(db *ipipmod.City, ips []string, lang string, jsonOut, showAll bool, stdout, stderr io.Writer) int {
+func queryList(db ipquery.Reader, ips []string, opts ipquery.QueryOptions, jsonOut bool, stdout, stderr io.Writer) int {
 	results := make([]queryResult, 0, len(ips))
 	hasErr := false
 	for _, ip := range ips {
-		res := lookupIP(db, ip, lang, showAll)
+		res := lookupIP(db, ip, opts)
 		if res.Err != "" {
 			hasErr = true
 		}
@@ -335,7 +363,7 @@ func queryList(db *ipipmod.City, ips []string, lang string, jsonOut, showAll boo
 	return 0
 }
 
-func queryFromStdin(db *ipipmod.City, lang string, jsonOut, showAll bool, stdin io.Reader, stdout, stderr io.Writer) int {
+func queryFromStdin(db ipquery.Reader, opts ipquery.QueryOptions, jsonOut bool, stdin io.Reader, stdout, stderr io.Writer) int {
 	scanner := bufio.NewScanner(stdin)
 	hasErr := false
 	count := 0
@@ -344,7 +372,7 @@ func queryFromStdin(db *ipipmod.City, lang string, jsonOut, showAll bool, stdin 
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		res := lookupIP(db, line, lang, showAll)
+		res := lookupIP(db, line, opts)
 		if res.Err != "" {
 			hasErr = true
 		}
@@ -393,17 +421,31 @@ func writeTextResult(w io.Writer, res queryResult) {
 	}
 }
 
-func printDBInfo(w io.Writer, path string, db *ipipmod.City, jsonOut bool) error {
-	langs := db.Languages()
+func printDBInfo(w io.Writer, db ipquery.Reader, jsonOut bool) error {
+	m := db.Metadata()
+	langs := make([]string, len(m.Languages))
+	copy(langs, m.Languages)
 	sort.Strings(langs)
+
+	buildTimeStr := ""
+	if m.BuildTime != nil {
+		buildTimeStr = m.BuildTime.Format(time.RFC3339)
+	}
+
 	meta := dbMetaOutput{
-		Path:      path,
-		BuildTime: db.BuildTime().Format(time.RFC3339),
-		IPv4:      db.IsIPv4(),
-		IPv6:      db.IsIPv6(),
-		NodeCount: db.NodeCount(),
-		Languages: langs,
-		Fields:    db.Fields(),
+		Path:        m.Path,
+		Format:      string(m.Format),
+		Database:    m.Database,
+		Version:     m.Version,
+		BuildTime:   buildTimeStr,
+		IPv4:        m.IPv4,
+		IPv6:        m.IPv6,
+		NodeCount:   m.NodeCount,
+		RecordCount: m.RecordCount,
+		RecordSize:  m.RecordSize,
+		Languages:   langs,
+		Fields:      m.Fields,
+		Description: m.Description,
 	}
 
 	if jsonOut {
@@ -416,11 +458,46 @@ func printDBInfo(w io.Writer, path string, db *ipipmod.City, jsonOut bool) error
 	}
 
 	fmt.Fprintf(w, "Database:  %s\n", meta.Path)
-	fmt.Fprintf(w, "Build:     %s\n", meta.BuildTime)
+	if meta.Format != "" {
+		fmt.Fprintf(w, "Format:    %s\n", meta.Format)
+	}
+	if meta.Database != "" {
+		fmt.Fprintf(w, "Type:      %s\n", meta.Database)
+	}
+	if meta.Version != "" {
+		fmt.Fprintf(w, "Version:   %s\n", meta.Version)
+	}
+	if meta.BuildTime != "" {
+		fmt.Fprintf(w, "Build:     %s\n", meta.BuildTime)
+	}
 	fmt.Fprintf(w, "IPv4:      %t\n", meta.IPv4)
 	fmt.Fprintf(w, "IPv6:      %t\n", meta.IPv6)
-	fmt.Fprintf(w, "Nodes:     %d\n", meta.NodeCount)
-	fmt.Fprintf(w, "Languages: %s\n", strings.Join(meta.Languages, ", "))
-	fmt.Fprintf(w, "Fields:    %s\n", strings.Join(meta.Fields, ", "))
+	if meta.NodeCount > 0 {
+		fmt.Fprintf(w, "Nodes:     %d\n", meta.NodeCount)
+	}
+	if meta.RecordCount > 0 {
+		fmt.Fprintf(w, "Records:   %d\n", meta.RecordCount)
+	}
+	if meta.RecordSize > 0 {
+		fmt.Fprintf(w, "RecSize:   %d-bit\n", meta.RecordSize)
+	}
+	if len(meta.Languages) > 0 {
+		fmt.Fprintf(w, "Languages: %s\n", strings.Join(meta.Languages, ", "))
+	}
+	if len(meta.Fields) > 0 {
+		fmt.Fprintf(w, "Fields:    %s\n", strings.Join(meta.Fields, ", "))
+	}
+	if len(meta.Description) > 0 {
+		keys := make([]string, 0, len(meta.Description))
+		for k := range meta.Description {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			parts = append(parts, fmt.Sprintf("%s=%s", k, meta.Description[k]))
+		}
+		fmt.Fprintf(w, "Desc:      %s\n", strings.Join(parts, ", "))
+	}
 	return nil
 }
