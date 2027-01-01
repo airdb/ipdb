@@ -1,6 +1,6 @@
 module ipdb
 
-go 1.20
+go 1.25.0
 
 require (
 	github.com/go-chi/chi v1.5.4
@@ -9,7 +9,7 @@ require (
 	github.com/prometheus/client_golang v1.15.1
 	github.com/spf13/viper v1.15.0
 	go.uber.org/fx v1.19.2
-	golang.org/x/text v0.7.0
+	golang.org/x/text v0.39.0
 )
 
 require (
